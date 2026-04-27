@@ -1,4 +1,4 @@
-# 🎙 voice-chatbot
+# voice-chatbot
 
 > Voice chatbot that combines **Claude AI** as the brain and **ElevenLabs** for text-to-speech synthesis. Single HTML file, no build step, no dependencies.
 
