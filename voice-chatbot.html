@@ -1,0 +1,597 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Voice Chat — Claude + ElevenLabs</title>
+<link href="https://fonts.googleapis.com/css2?family=DM+Mono:ital,wght@0,300;0,400;0,500;1,300&family=DM+Sans:wght@300;400;500&display=swap" rel="stylesheet" />
+<style>
+  *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+  :root {
+    --bg: #0d0d0f;
+    --surface: #16161a;
+    --surface2: #1e1e24;
+    --border: rgba(255,255,255,0.07);
+    --border-bright: rgba(255,255,255,0.14);
+    --accent: #c8f55a;
+    --accent-dim: rgba(200,245,90,0.12);
+    --accent-mid: rgba(200,245,90,0.25);
+    --text: #f0f0f0;
+    --text-muted: #7a7a8c;
+    --text-dim: #4a4a5a;
+    --user-bg: rgba(200,245,90,0.1);
+    --user-border: rgba(200,245,90,0.2);
+    --font-mono: 'DM Mono', monospace;
+    --font-sans: 'DM Sans', sans-serif;
+  }
+
+  html, body {
+    height: 100%;
+    background: var(--bg);
+    color: var(--text);
+    font-family: var(--font-sans);
+    font-size: 15px;
+    line-height: 1.6;
+  }
+
+  body {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    padding: 2rem 1rem;
+    min-height: 100vh;
+  }
+
+  /* Grain overlay */
+  body::before {
+    content: '';
+    position: fixed;
+    inset: 0;
+    background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 200 200' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='4' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='0.04'/%3E%3C/svg%3E");
+    pointer-events: none;
+    z-index: 0;
+    opacity: 0.4;
+  }
+
+  .wrapper {
+    width: 100%;
+    max-width: 680px;
+    display: flex;
+    flex-direction: column;
+    gap: 1rem;
+    position: relative;
+    z-index: 1;
+  }
+
+  /* Header */
+  header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0 0 0.5rem;
+    border-bottom: 0.5px solid var(--border);
+  }
+
+  .logo {
+    font-family: var(--font-mono);
+    font-size: 13px;
+    font-weight: 400;
+    color: var(--text-muted);
+    letter-spacing: 0.05em;
+  }
+
+  .logo span { color: var(--accent); }
+
+  .status-dot {
+    width: 7px; height: 7px;
+    border-radius: 50%;
+    background: var(--text-dim);
+    transition: background 0.3s;
+    flex-shrink: 0;
+  }
+  .status-dot.active { background: var(--accent); box-shadow: 0 0 6px var(--accent); }
+
+  /* Config panel */
+  details.config {
+    background: var(--surface);
+    border: 0.5px solid var(--border);
+    border-radius: 10px;
+    overflow: hidden;
+  }
+
+  details.config summary {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 10px 14px;
+    font-family: var(--font-mono);
+    font-size: 11px;
+    font-weight: 400;
+    color: var(--text-muted);
+    letter-spacing: 0.06em;
+    cursor: pointer;
+    user-select: none;
+    list-style: none;
+    text-transform: uppercase;
+  }
+
+  details.config summary::before {
+    content: '//';
+    color: var(--accent);
+    font-family: var(--font-mono);
+  }
+
+  details.config[open] summary {
+    border-bottom: 0.5px solid var(--border);
+    color: var(--text);
+  }
+
+  .config-body {
+    padding: 14px;
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 10px;
+  }
+
+  .config-body .full { grid-column: 1 / -1; }
+
+  .field label {
+    display: block;
+    font-family: var(--font-mono);
+    font-size: 10px;
+    color: var(--text-muted);
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    margin-bottom: 5px;
+  }
+
+  .field input, .field select, .field textarea {
+    width: 100%;
+    background: var(--surface2);
+    border: 0.5px solid var(--border-bright);
+    border-radius: 6px;
+    padding: 7px 10px;
+    font-family: var(--font-mono);
+    font-size: 12px;
+    color: var(--text);
+    outline: none;
+    transition: border-color 0.2s;
+    appearance: none;
+  }
+
+  .field input:focus, .field select:focus, .field textarea:focus {
+    border-color: var(--accent);
+  }
+
+  .field textarea { resize: vertical; min-height: 52px; }
+
+  /* Chat window */
+  .chat-window {
+    background: var(--surface);
+    border: 0.5px solid var(--border);
+    border-radius: 12px;
+    min-height: 360px;
+    max-height: 460px;
+    overflow-y: auto;
+    padding: 1.2rem;
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+    scrollbar-width: thin;
+    scrollbar-color: var(--border-bright) transparent;
+  }
+
+  .empty-state {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    color: var(--text-dim);
+    font-family: var(--font-mono);
+    font-size: 12px;
+    letter-spacing: 0.04em;
+  }
+
+  .empty-state .icon {
+    width: 40px; height: 40px;
+    border: 0.5px solid var(--border-bright);
+    border-radius: 50%;
+    display: flex; align-items: center; justify-content: center;
+    font-size: 18px;
+    margin-bottom: 4px;
+  }
+
+  /* Messages */
+  .msg {
+    display: flex;
+    flex-direction: column;
+    max-width: 80%;
+    animation: fadeSlide 0.2s ease;
+  }
+
+  @keyframes fadeSlide {
+    from { opacity: 0; transform: translateY(6px); }
+    to { opacity: 1; transform: translateY(0); }
+  }
+
+  .msg.user { align-self: flex-end; align-items: flex-end; }
+  .msg.assistant { align-self: flex-start; align-items: flex-start; }
+
+  .bubble {
+    padding: 9px 14px;
+    border-radius: 14px;
+    font-size: 14px;
+    line-height: 1.55;
+  }
+
+  .msg.user .bubble {
+    background: var(--user-bg);
+    border: 0.5px solid var(--user-border);
+    color: #e8f9c0;
+    border-bottom-right-radius: 3px;
+  }
+
+  .msg.assistant .bubble {
+    background: var(--surface2);
+    border: 0.5px solid var(--border);
+    color: var(--text);
+    border-bottom-left-radius: 3px;
+  }
+
+  .msg-role {
+    font-family: var(--font-mono);
+    font-size: 10px;
+    color: var(--text-dim);
+    letter-spacing: 0.06em;
+    margin-bottom: 4px;
+    text-transform: uppercase;
+  }
+
+  .msg.user .msg-role { color: rgba(200,245,90,0.4); }
+
+  .play-btn {
+    margin-top: 6px;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    font-family: var(--font-mono);
+    font-size: 10px;
+    letter-spacing: 0.06em;
+    color: var(--text-muted);
+    background: transparent;
+    border: 0.5px solid var(--border-bright);
+    border-radius: 20px;
+    padding: 3px 10px;
+    cursor: pointer;
+    transition: color 0.2s, border-color 0.2s, background 0.2s;
+  }
+
+  .play-btn:hover { color: var(--accent); border-color: var(--accent); background: var(--accent-dim); }
+  .play-btn.playing { color: var(--accent); border-color: var(--accent); background: var(--accent-mid); }
+  .play-btn.loading { opacity: 0.5; pointer-events: none; }
+
+  .typing-bubble {
+    padding: 10px 14px;
+    background: var(--surface2);
+    border: 0.5px solid var(--border);
+    border-radius: 14px;
+    border-bottom-left-radius: 3px;
+    display: flex;
+    gap: 4px;
+    align-items: center;
+  }
+
+  .typing-dot {
+    width: 5px; height: 5px;
+    border-radius: 50%;
+    background: var(--text-dim);
+    animation: blink 1.2s infinite;
+  }
+
+  .typing-dot:nth-child(2) { animation-delay: 0.2s; }
+  .typing-dot:nth-child(3) { animation-delay: 0.4s; }
+
+  @keyframes blink {
+    0%, 80%, 100% { opacity: 0.3; transform: scale(0.85); }
+    40% { opacity: 1; transform: scale(1); }
+  }
+
+  /* Input area */
+  .input-area {
+    display: flex;
+    gap: 8px;
+    align-items: flex-end;
+  }
+
+  .input-area input {
+    flex: 1;
+    background: var(--surface);
+    border: 0.5px solid var(--border-bright);
+    border-radius: 24px;
+    padding: 10px 18px;
+    font-family: var(--font-sans);
+    font-size: 14px;
+    color: var(--text);
+    outline: none;
+    transition: border-color 0.2s;
+  }
+
+  .input-area input::placeholder { color: var(--text-dim); }
+  .input-area input:focus { border-color: rgba(200,245,90,0.4); }
+
+  .send-btn {
+    width: 42px; height: 42px;
+    border-radius: 50%;
+    background: var(--accent);
+    border: none;
+    cursor: pointer;
+    display: flex; align-items: center; justify-content: center;
+    flex-shrink: 0;
+    transition: opacity 0.2s, transform 0.15s;
+  }
+
+  .send-btn:hover { opacity: 0.85; }
+  .send-btn:active { transform: scale(0.94); }
+  .send-btn:disabled { opacity: 0.3; cursor: not-allowed; }
+
+  .send-btn svg { width: 18px; height: 18px; fill: #0d0d0f; }
+
+  /* Status */
+  .status-line {
+    font-family: var(--font-mono);
+    font-size: 11px;
+    color: var(--text-dim);
+    text-align: center;
+    min-height: 16px;
+    transition: color 0.2s;
+  }
+
+  .status-line.error { color: #f07070; }
+  .status-line.info { color: var(--accent); }
+
+  /* Footer */
+  footer {
+    font-family: var(--font-mono);
+    font-size: 10px;
+    color: var(--text-dim);
+    text-align: center;
+    padding-top: 0.5rem;
+    letter-spacing: 0.05em;
+  }
+</style>
+</head>
+<body>
+
+<div class="wrapper">
+
+  <header>
+    <div class="logo">voice<span>_</span>chat // claude + elevenlabs</div>
+    <div class="status-dot" id="status-dot"></div>
+  </header>
+
+  <details class="config" open id="config-panel">
+    <summary>Configuración</summary>
+    <div class="config-body">
+      <div class="field">
+        <label>ElevenLabs API Key</label>
+        <input type="password" id="el-key" placeholder="sk_..." />
+      </div>
+      <div class="field">
+        <label>Voz</label>
+        <select id="voice-id">
+          <option value="21m00Tcm4TlvDq8ikWAM">Rachel</option>
+          <option value="AZnzlk1XvdvUeBnXmlld">Domi</option>
+          <option value="EXAVITQu4vr4xnSDxMaL">Bella</option>
+          <option value="ErXwobaYiN019PkySvjV">Antoni</option>
+          <option value="VR6AewLTigWG4xSOukaG">Arnold</option>
+          <option value="pNInz6obpgDQGcFmaJgB">Adam</option>
+          <option value="yoZ06aMxZJJ28mfd3POQ">Sam</option>
+        </select>
+      </div>
+      <div class="field full">
+        <label>Personalidad del asistente</label>
+        <textarea id="system-prompt">Eres un asistente amigable y conciso. Responde siempre en español.</textarea>
+      </div>
+    </div>
+  </details>
+
+  <div class="chat-window" id="chat">
+    <div class="empty-state" id="empty-state">
+      <div class="icon">🎙</div>
+      <span>configura tus keys y comienza</span>
+    </div>
+  </div>
+
+  <div class="input-area">
+    <input type="text" id="user-input" placeholder="Escribe tu mensaje..." />
+    <button class="send-btn" id="send-btn" title="Enviar">
+      <svg viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg">
+        <path d="M2.01 21L23 12 2.01 3 2 10l15 2-15 2z"/>
+      </svg>
+    </button>
+  </div>
+
+  <div class="status-line" id="status-line"></div>
+
+  <footer>claude-sonnet-4 &nbsp;·&nbsp; eleven_multilingual_v2 &nbsp;·&nbsp; open source</footer>
+
+</div>
+
+<script>
+const chatEl = document.getElementById('chat');
+const inputEl = document.getElementById('user-input');
+const sendBtn = document.getElementById('send-btn');
+const statusLine = document.getElementById('status-line');
+const statusDot = document.getElementById('status-dot');
+let history = [];
+let currentAudio = null;
+
+function setStatus(msg, type = '') {
+  statusLine.textContent = msg;
+  statusLine.className = 'status-line' + (type ? ' ' + type : '');
+  statusDot.className = 'status-dot' + (msg ? ' active' : '');
+}
+
+function removeEmpty() {
+  document.getElementById('empty-state')?.remove();
+}
+
+function addMessage(role, text) {
+  removeEmpty();
+  const wrap = document.createElement('div');
+  wrap.className = 'msg ' + role;
+
+  const label = document.createElement('div');
+  label.className = 'msg-role';
+  label.textContent = role === 'user' ? 'tú' : 'claude';
+  wrap.appendChild(label);
+
+  const bubble = document.createElement('div');
+  bubble.className = 'bubble';
+  bubble.textContent = text;
+  wrap.appendChild(bubble);
+
+  if (role === 'assistant') {
+    const btn = document.createElement('button');
+    btn.className = 'play-btn';
+    btn.innerHTML = '&#9654; escuchar';
+    btn.onclick = () => speakText(text, btn);
+    wrap.appendChild(btn);
+  }
+
+  chatEl.appendChild(wrap);
+  chatEl.scrollTop = chatEl.scrollHeight;
+  return wrap;
+}
+
+function addTyping() {
+  removeEmpty();
+  const wrap = document.createElement('div');
+  wrap.className = 'msg assistant';
+  wrap.id = 'typing-indicator';
+  const label = document.createElement('div');
+  label.className = 'msg-role';
+  label.textContent = 'claude';
+  wrap.appendChild(label);
+  const bubble = document.createElement('div');
+  bubble.className = 'typing-bubble';
+  bubble.innerHTML = '<div class="typing-dot"></div><div class="typing-dot"></div><div class="typing-dot"></div>';
+  wrap.appendChild(bubble);
+  chatEl.appendChild(wrap);
+  chatEl.scrollTop = chatEl.scrollHeight;
+}
+
+async function speakText(text, btn) {
+  const elKey = document.getElementById('el-key').value.trim();
+  if (!elKey) { setStatus('Falta la API key de ElevenLabs', 'error'); return; }
+  const voiceId = document.getElementById('voice-id').value;
+
+  if (currentAudio) { currentAudio.pause(); currentAudio = null; }
+
+  btn.classList.add('loading');
+  btn.innerHTML = '⏳ generando...';
+  setStatus('Sintetizando voz...', 'info');
+
+  try {
+    const res = await fetch(`https://api.elevenlabs.io/v1/text-to-speech/${voiceId}`, {
+      method: 'POST',
+      headers: {
+        'xi-api-key': elKey,
+        'Content-Type': 'application/json'
+      },
+      body: JSON.stringify({
+        text,
+        model_id: 'eleven_multilingual_v2',
+        voice_settings: { stability: 0.5, similarity_boost: 0.75 }
+      })
+    });
+
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      throw new Error(err.detail?.message || `HTTP ${res.status}`);
+    }
+
+    const blob = await res.blob();
+    const url = URL.createObjectURL(blob);
+    currentAudio = new Audio(url);
+    currentAudio.play();
+
+    btn.classList.remove('loading');
+    btn.classList.add('playing');
+    btn.innerHTML = '&#9646;&#9646; reproduciendo';
+    setStatus('');
+
+    currentAudio.onended = () => {
+      btn.classList.remove('playing');
+      btn.innerHTML = '&#9654; escuchar';
+      currentAudio = null;
+    };
+  } catch (e) {
+    btn.classList.remove('loading');
+    btn.innerHTML = '&#9654; escuchar';
+    setStatus('Error ElevenLabs: ' + e.message, 'error');
+  }
+}
+
+async function sendMessage() {
+  const text = inputEl.value.trim();
+  if (!text) return;
+
+  const systemPrompt = document.getElementById('system-prompt').value.trim();
+  document.getElementById('config-panel').removeAttribute('open');
+
+  sendBtn.disabled = true;
+  inputEl.value = '';
+  addMessage('user', text);
+  history.push({ role: 'user', content: text });
+
+  addTyping();
+  setStatus('Claude está pensando...', 'info');
+
+  try {
+    const res = await fetch('https://api.anthropic.com/v1/messages', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        model: 'claude-sonnet-4-20250514',
+        max_tokens: 1000,
+        system: systemPrompt,
+        messages: history
+      })
+    });
+
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error?.message || `HTTP ${res.status}`);
+
+    const reply = data.content.find(b => b.type === 'text')?.text || '';
+    document.getElementById('typing-indicator')?.remove();
+    addMessage('assistant', reply);
+    history.push({ role: 'assistant', content: reply });
+    setStatus('');
+
+    const elKey = document.getElementById('el-key').value.trim();
+    if (elKey) {
+      const btns = chatEl.querySelectorAll('.play-btn');
+      const lastBtn = btns[btns.length - 1];
+      if (lastBtn) speakText(reply, lastBtn);
+    }
+
+  } catch (e) {
+    document.getElementById('typing-indicator')?.remove();
+    setStatus('Error: ' + e.message, 'error');
+  }
+
+  sendBtn.disabled = false;
+  inputEl.focus();
+}
+
+sendBtn.addEventListener('click', sendMessage);
+inputEl.addEventListener('keydown', e => {
+  if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); sendMessage(); }
+});
+</script>
+</body>
+</html>
